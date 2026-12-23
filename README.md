@@ -27,3 +27,11 @@ Copy `setup-relay.sh` to the server and run `bash setup-relay.sh`.
 Put `Puck.dll` in `lib/`, install `mono-devel` (Linux or WSL), then run `bash mod/build.sh`.
 
 The build is written to `build/PuckRelay/B1692/`. Puck only shows a mod as supported when this folder matches the game's build number. After a game update, run `GAME_BUILD=1700 bash mod/build.sh` with the new number, or change the default in `mod/build.sh`.
+
+### Building on Windows
+
+No WSL or `lib/Puck.dll` needed. Install the SDK once (`winget install Microsoft.DotNet.SDK.8`), reopen PowerShell, then from the repo folder:
+
+    powershell -ExecutionPolicy Bypass -File mod\build.ps1 -Puck "E:\Steam\steamapps\common\Puck"
+
+Add `-GameBuild 1700` after a game update.

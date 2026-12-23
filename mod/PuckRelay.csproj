@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>RelayPatched</AssemblyName>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="RelayPatched.cs" />
+    <EmbeddedResource Include="relays.txt" LogicalName="relays.txt" />
+    <!-- Managed is the game's Puck_Data\Managed folder, passed in by build.ps1 -->
+    <Reference Include="$(Managed)/Puck*.dll;$(Managed)/Unity*.dll;$(Managed)/0Harmony.dll" Private="false" />
+  </ItemGroup>
+</Project>
