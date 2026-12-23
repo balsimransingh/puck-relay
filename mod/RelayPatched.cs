@@ -6,6 +6,7 @@ using System.Threading;
 using System.Text.RegularExpressions;
 using HarmonyLib;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 public class RelayPatchedPlugin : IPuckPlugin
 {
@@ -100,9 +101,37 @@ static class Relays
     }
 }
 
+// The route in use, and the last ping seen on each route this session.
+static class Session
+{
+    public static string Route;
+    public static int Live;   // ms, 0 when not connected
+    public static readonly Dictionary<string, int> LastPing = new Dictionary<string, int>();
+
+    // Reads the ping Puck keeps on your own player, so it matches what the game shows.
+    public static void Sample()
+    {
+        Live = 0;
+        if (Route == null) return;
+        try
+        {
+            foreach (Player player in UnityEngine.Object.FindObjectsOfType<Player>())
+                if (player.IsOwner) Live = (int)player.Ping;
+            if (Live > 0) LastPing[Route] = Live;
+        }
+        catch (Exception e) { Route = null; Debug.Log("[RelayPatched] Could not read ping: " + e.Message); }
+    }
+}
+
 public class RelayMenu : MonoBehaviour
 {
-    const float Width = 340, Row = 42, Gap = 8;
+    const float Width = 250, Row = 28, Gap = 4;
+
+    readonly List<VisualElement> blocked = new List<VisualElement>();
+    AudioSource audioSource;
+    int lastSample;
+    AudioClip hoverSound, clickSound;
+    string hovered;
 
     bool open;
     string current = "Direct", error = "";
@@ -146,7 +175,7 @@ public class RelayMenu : MonoBehaviour
     void BuildStyles()
     {
         // Uses the first of these that Windows has installed.
-        font = Font.CreateDynamicFontFromOSFont(new[] { "Segoe UI", "Arial" }, 15);
+        font = Font.CreateDynamicFontFromOSFont(new[] { "Segoe UI", "Arial" }, 13);
 
         panel = Solid(Rgb(17, 22, 31));
         accent = Solid(Rgb(79, 195, 247));
@@ -155,11 +184,11 @@ public class RelayMenu : MonoBehaviour
         chosen = Solid(Rgb(29, 62, 88));
 
         Color white = Rgb(236, 242, 248), grey = Rgb(138, 152, 171), blue = Rgb(79, 195, 247);
-        title = Text(18, white, TextAnchor.MiddleLeft, FontStyle.Bold);
-        hint = Text(12, grey, TextAnchor.MiddleRight, FontStyle.Normal);
-        nameText = Text(15, white, TextAnchor.MiddleLeft, FontStyle.Normal);
+        title = Text(14, white, TextAnchor.MiddleLeft, FontStyle.Bold);
+        hint = Text(10, grey, TextAnchor.MiddleRight, FontStyle.Normal);
+        nameText = Text(13, white, TextAnchor.MiddleLeft, FontStyle.Normal);
         badge = Text(11, blue, TextAnchor.MiddleRight, FontStyle.Bold);
-        footer = Text(12, grey, TextAnchor.MiddleCenter, FontStyle.Normal);
+        footer = Text(10, grey, TextAnchor.MiddleCenter, FontStyle.Normal);
         idleButton = Fill(idle, hover);
         chosenButton = Fill(chosen, chosen);
     }
@@ -172,6 +201,8 @@ public class RelayMenu : MonoBehaviour
             open = !open;
             Relay r = Relays.Current;
             current = r == null ? "Direct" : r.Name;
+            if (open) { BlockGameUI(); }
+            else UnblockGameUI();
         }
         if (!open) return;
 
@@ -179,34 +210,107 @@ public class RelayMenu : MonoBehaviour
         if (panel == null) BuildStyles();
 
         var relays = Relays.All;
-        float height = 64 + (Row + Gap) * (relays.Count + 1) + 48;
-        float x = (Screen.width - Width) / 2f, y = 90;
+        float height = 40 + (Row + Gap) * (relays.Count + 1) + 28;
+        float x = (Screen.width - Width) / 2f, y = 70;
 
         GUI.DrawTexture(new Rect(x, y, Width, height), panel);
-        GUI.DrawTexture(new Rect(x, y, Width, 4), accent);
-        GUI.Label(new Rect(x + 20, y + 16, 200, 30), "PUCK RELAY", title);
-        GUI.Label(new Rect(x + Width - 140, y + 16, 120, 30), "F7 to close", hint);
+        GUI.DrawTexture(new Rect(x, y, Width, 2), accent);
+        GUI.Label(new Rect(x + 12, y + 8, 140, 24), "PUCK RELAY", title);
+        GUI.Label(new Rect(x + Width - 112, y + 8, 100, 24), "F7 to close", hint);
 
-        float rowY = y + 60;
-        Option(x, rowY, "Direct");
+        string over = null;
+        float rowY = y + 38;
+        Option(x, rowY, "Direct", ref over);
         foreach (Relay r in relays)
         {
             rowY += Row + Gap;
-            Option(x, rowY, r.Name);
+            Option(x, rowY, r.Name, ref over);
         }
-        GUI.Label(new Rect(x + 16, rowY + Row + 8, Width - 32, 40), error == "" ? "Applies the next time you join a server" : error, footer);
+        GUI.Label(new Rect(x + 8, rowY + Row + 4, Width - 16, 24), error == "" ? "In-game ping. Changes apply on next join" : error, footer);
+
+        // Play the hover sound once each time the mouse moves onto a new row.
+        if (Event.current.type == EventType.Repaint && over != hovered)
+        {
+            hovered = over;
+            if (over != null) Play(hoverSound, 0.12f);
+        }
     }
 
-    void Option(float x, float y, string name)
+    void Option(float x, float y, string name, ref string over)
     {
         bool selected = name == current;
-        if (GUI.Button(new Rect(x + 16, y, Width - 32, Row), "", selected ? chosenButton : idleButton)) Pick(name);
-        if (selected)
+        var row = new Rect(x + 8, y, Width - 16, Row);
+        if (row.Contains(Event.current.mousePosition)) over = name;
+        if (GUI.Button(row, "", selected ? chosenButton : idleButton)) { Play(clickSound, 0.25f); Pick(name); }
+        if (selected) GUI.DrawTexture(new Rect(x + 8, y, 3, Row), accent);
+        GUI.Label(new Rect(x + 20, y, Width - 90, Row), name, nameText);
+        GUI.Label(new Rect(x + Width - 74, y, 58, Row), PingText(name), badge);
+    }
+
+    string PingText(string name)
+    {
+        if (name == Session.Route && Session.Live > 0) return Session.Live + " ms";
+        int ms;
+        return Session.LastPing.TryGetValue(name, out ms) ? "last " + ms : "--";
+    }
+
+    void Update()
+    {
+        if (Environment.TickCount - lastSample < 1000) return;
+        lastSample = Environment.TickCount;
+        Session.Sample();
+    }
+
+    // Disables the game's own menus so clicks can't go through to them.
+    void BlockGameUI()
+    {
+        try
         {
-            GUI.DrawTexture(new Rect(x + 16, y, 4, Row), accent);
-            GUI.Label(new Rect(x + Width - 128, y, 100, Row), "SELECTED", badge);
+            foreach (UIDocument document in UnityEngine.Object.FindObjectsOfType<UIDocument>())
+            {
+                VisualElement root = document.rootVisualElement;
+                if (root == null || !root.enabledSelf) continue;
+                root.SetEnabled(false);
+                blocked.Add(root);
+            }
         }
-        GUI.Label(new Rect(x + 34, y, Width - 160, Row), name, nameText);
+        catch (Exception e) { Debug.Log("[RelayPatched] RelayMenu could not block game UI: " + e.Message); }
+    }
+
+    void UnblockGameUI()
+    {
+        foreach (VisualElement root in blocked) root.SetEnabled(true);
+        blocked.Clear();
+    }
+
+    void OnDestroy() { UnblockGameUI(); }
+
+    void Start()
+    {
+        audioSource = gameObject.AddComponent<AudioSource>();
+        hoverSound = Tone(520f, 0.05f);
+        clickSound = Tone(760f, 0.09f);
+    }
+
+    // A short, soft tone that fades out, generated here so no sound files are needed.
+    static AudioClip Tone(float frequency, float seconds)
+    {
+        const int rate = 44100;
+        var data = new float[(int)(rate * seconds)];
+        for (int i = 0; i < data.Length; i++)
+        {
+            double fade = Math.Min(1.0, i / 200.0) * Math.Pow(1.0 - (double)i / data.Length, 2);
+            data[i] = (float)(Math.Sin(2 * Math.PI * frequency * i / rate) * fade);
+        }
+        var clip = AudioClip.Create("relayTone", data.Length, 1, rate, false);
+        clip.SetData(data, 0);
+        return clip;
+    }
+
+    void Play(AudioClip clip, float volume)
+    {
+        try { audioSource.PlayOneShot(clip, volume); }
+        catch (Exception e) { Debug.Log("[RelayPatched] RelayMenu sound failed: " + e.Message); }
     }
 
     void Pick(string name)
@@ -224,10 +328,12 @@ static class RedirectPatch
     {
         try
         {
-            Relay relay = Relays.Current;
-            if (relay == null) return;
             // Leave local and practice games alone.
             if (__0.StartsWith("127.") || __0.StartsWith("0.") || __0.StartsWith("10.") || __0.StartsWith("192.168.")) return;
+
+            Session.Route = "Direct";
+            Relay relay = Relays.Current;
+            if (relay == null) return;
 
             var request = (HttpWebRequest)WebRequest.Create("https://" + relay.Host + "/register");
             request.Method = "POST";
@@ -251,6 +357,7 @@ static class RedirectPatch
             Debug.Log("[RelayPatched] " + __0 + ":" + __1 + " -> " + relay.Ip + ":" + external);
             __0 = relay.Ip;
             __1 = external;
+            Session.Route = relay.Name;
         }
         catch (Exception e)
         {

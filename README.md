@@ -25,3 +25,5 @@ Copy `setup-relay.sh` to the server and run `bash setup-relay.sh`.
 ## Building
 
 Put `Puck.dll` in `lib/`, install `mono-devel` (Linux or WSL), then run `bash mod/build.sh`.
+
+The build is written to `build/PuckRelay/B1692/`. Puck only shows a mod as supported when this folder matches the game's build number. After a game update, run `GAME_BUILD=1700 bash mod/build.sh` with the new number, or change the default in `mod/build.sh`.
