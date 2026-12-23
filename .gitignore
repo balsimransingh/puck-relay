@@ -2,3 +2,4 @@ build/
 lib/*.dll
 relay.txt
 selected.txt
+serverinfo.txt
