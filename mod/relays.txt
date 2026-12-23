@@ -2,3 +2,5 @@
 # Rebuild the mod after editing.
 Linode Toronto|172-105-28-203.sslip.io|172.105.28.203
 Vultr Chicago|64-177-123-229.sslip.io|64.177.123.229
+Vultr Toronto|155-138-130-229.sslip.io|155.138.130.229
+Vultr Dallas|45-32-206-17.sslip.io|45.32.206.17
