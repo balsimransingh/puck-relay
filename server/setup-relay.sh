@@ -31,7 +31,7 @@ class Front(asyncio.DatagramProtocol):         # player -> game server
     def __init__(self, target):
         self.target = target
         self.players = {}    # player IP -> last time seen
-        self.links = {}      # player (ip, port) -> task, window start, count
+        self.links = {}      # player (ip, port) -> task, window start, count, last used
     def connection_made(self, transport):
         self.transport, self.port = transport, transport.get_extra_info("sockname")[1]
     def datagram_received(self, data, addr):
@@ -39,12 +39,14 @@ class Front(asyncio.DatagramProtocol):         # player -> game server
             return
         link = self.links.get(addr)
         if link is None:
-            if sum(a[0] == addr[0] for a in self.links) >= MAX_SOCKETS:
-                return
+            # Every join uses a new port, so close this player's oldest connection to make room.
+            mine = [a for a in self.links if a[0] == addr[0]]
+            if len(mine) >= MAX_SOCKETS:
+                self.close(min(mine, key=lambda a: self.links[a][3]))
             task = asyncio.ensure_future(asyncio.get_running_loop().create_datagram_endpoint(
                 lambda: Upstream(self, addr), remote_addr=self.target))
-            link = self.links[addr] = [task, now(), 0]
-        self.players[addr[0]] = now()
+            link = self.links[addr] = [task, now(), 0, now()]
+        self.players[addr[0]] = link[3] = now()
         if now() - link[1] >= 1:
             link[1], link[2] = now(), 0
         link[2] += 1
@@ -57,8 +59,10 @@ class Front(asyncio.DatagramProtocol):         # player -> game server
     def drop(self, ip):
         self.players.pop(ip, None)
         for a in [a for a in self.links if a[0] == ip]:
-            task = self.links.pop(a)[0]
-            task.add_done_callback(lambda t: t.result()[0].close())
+            self.close(a)
+    def close(self, addr):
+        task = self.links.pop(addr)[0]
+        task.add_done_callback(lambda t: t.result()[0].close())
 
 def expire():
     for target, front in list(ports.items()):
