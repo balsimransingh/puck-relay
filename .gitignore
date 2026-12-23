@@ -2,6 +2,7 @@ build/
 lib/*.dll
 relay.txt
 selected.txt
+myServerInfo.txt
 serverinfo.txt
 mod/bin/
 mod/obj/

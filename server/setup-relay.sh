@@ -15,6 +15,8 @@ MAX_PLAYERS = 40         # player IPs registered at once
 MAX_PER_PLAYER = 5       # game servers one player IP can be registered for
 MAX_SOCKETS = 3          # game connections per player on one port
 MAX_PACKETS = 1000       # per second, per connection
+PINGS_PER_MINUTE = 20    # ping requests per player
+ping_log = {}            # player IP -> times of recent ping requests
 IDLE = 600               # seconds before an unused registration is dropped
 ports = {}               # (game ip, game port) -> Front
 
@@ -91,13 +93,39 @@ async def register(player, target):
     front.players[player] = now()
     return front.port
 
+def may_ping(player):
+    for ip, times in list(ping_log.items()):
+        ping_log[ip] = [t for t in times if now() - t < 60]
+        if not ping_log[ip]:
+            del ping_log[ip]
+    times = ping_log.setdefault(player, [])
+    if len(times) >= PINGS_PER_MINUTE:
+        return False
+    times.append(now())
+    return True
+
+async def measure(target):
+    """Average time in ms to open a TCP connection to the game server, or -1."""
+    samples = []
+    for i in range(12):                        # spread over about 3 seconds
+        if i:
+            await asyncio.sleep(0.25)
+        start = now()
+        try:
+            _, writer = await asyncio.wait_for(asyncio.open_connection(*target), 1)
+        except (OSError, asyncio.TimeoutError):
+            continue
+        samples.append((now() - start) * 1000)
+        writer.close()
+    return round(sum(samples) / len(samples)) if samples else -1
+
 async def handle(reader, writer):
     status, reply = "403 Forbidden", {}
     try:
         head = (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)).decode()
         lines = head.split("\r\n")
         headers = {k.lower(): v.strip() for k, v in (l.split(":", 1) for l in lines[1:] if ":" in l)}
-        if lines[0].startswith("POST /register "):
+        if lines[0].startswith(("POST /register ", "POST /ping ")):
             if headers.get("expect", "").lower() == "100-continue":
                 writer.write(b"HTTP/1.1 100 Continue\r\n\r\n")
             size = int(headers["content-length"])
@@ -110,7 +138,12 @@ async def handle(reader, writer):
             public = ipaddress.ip_address(ip).is_global and not ipaddress.ip_address(ip).is_multicast
             # Ports under 1024 are never game servers.
             if public and ("*" in ALLOWED or ip in ALLOWED) and 1024 <= port < 65536:
-                status, reply = "200 OK", {"external_port": await register(player, (ip, port))}
+                if lines[0].startswith("POST /register "):
+                    status, reply = "200 OK", {"external_port": await register(player, (ip, port))}
+                elif may_ping(player):
+                    status, reply = "200 OK", {"ms": await measure((ip, port))}
+                else:
+                    status = "429 Too Many Requests"
     except Exception as e:
         status = "400 Bad Request"
         print("refused:", e, flush=True)
